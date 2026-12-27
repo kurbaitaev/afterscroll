@@ -27,14 +27,16 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install 'ruff==0.9.10'   # pinned: unpinned linters make CI unreproducible
           pip install 'pytest==8.4.2'
 
       # Two regression tests cut real video on purpose, and ffmpeg isn't on pip.
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        # The runner's package list is usually fresh enough; refresh it only if the install fails.
+        run: |
+          install() { sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+          install || { sudo apt-get update -qq && install; }
 
       - name: Compile every module
         run: python -m compileall -q bot.py acquire.py notion.py ledger.py watchdog.py doctor.py content.py
@@ -42,16 +44,8 @@ jobs:
       - name: Lint
         run: ruff check --no-cache .
 
-      - name: Regression tests
-        run: python tests/test_pipeline.py
-
-      - name: Card tests
-        run: python tests/test_cards.py
-
-      - name: API tests
-        run: python tests/test_api.py
-
-      - name: Complete tests including content stats and watchdog
+      # pytest collects every tests/test_*.py, so each test runs exactly once.
+      - name: Tests
         run: python -m pytest -q
 
   shellcheck:
