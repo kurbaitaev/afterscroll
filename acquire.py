@@ -514,7 +514,10 @@ def acquire(url: str) -> dict:
         if token and replies:
             try:
                 log.info("post has %d repl(y/ies) — checking Apify for a thread", replies)
-                return _acquire_apify_twitter(url, token)
+                full = _acquire_apify_twitter(url, token)
+                # The actor has no speech-to-text; keep the free path's transcript.
+                full["transcript"] = full.get("transcript") or media.get("transcript", "")
+                return full
             # Not just AcquireError: _apify_run lets urllib's HTTPError through,
             # so a capped account raised a bare 403 straight past this handler
             # and discarded a perfectly good free result.
