@@ -35,12 +35,24 @@ struct APIClient {
     }
 
     /// Saves in the app, plus how many shared links are still being sorted.
-    func saves() async throws -> (saves: [Save], pending: Int, recent: [Share]) {
-        let (data, resp) = try await URLSession.shared.data(for: request("v1/saves"))
-        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    ///
+    /// Dec 2026: this is polled every few seconds, so it sends the ETag of the
+    /// kept copy; an unchanged library comes back as an empty 304.
+    func saves(conditional: Bool = true) async throws -> (saves: [Save], pending: Int, recent: [Share]) {
+        var r = try request("v1/saves")
+        r.cachePolicy = .reloadIgnoringLocalCacheData   // URLCache must not answer for us
+        let etag = conditional ? UserDefaults.standard.string(forKey: Self.etagKey) : nil
+        if let etag { r.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        let (data, resp) = try await URLSession.shared.data(for: r)
+        let http = resp as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if code == 304, etag != nil {
+            if let kept = try? Data(contentsOf: Self.copy), let out = try? decode(kept) { return out }
+            return try await saves(conditional: false)   // the copy is gone: fetch it whole, once
+        }
         guard code == 200 else { throw APIError.http(code) }
         let out = try decode(data)
-        Self.keep(data)   // the last good copy, for when the server can't be reached
+        Self.keep(data, etag: http?.value(forHTTPHeaderField: "ETag"))
         return out
     }
 
@@ -52,9 +64,19 @@ struct APIClient {
     private static let copy = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("saves.json")
 
-    private static func keep(_ data: Data) {
-        try? FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: copy, options: .atomic)
+    private static let etagKey = "saves.etag.v1"
+    private static let keeping = NSLock()
+
+    /// The last good copy, for when the server can't be reached. Its ETag is
+    /// dropped first and stored only after the write, so a failed or
+    /// interrupted write can never pair a tag with the wrong copy.
+    private static func keep(_ data: Data, etag: String?) {
+        keeping.withLock {
+            UserDefaults.standard.removeObject(forKey: etagKey)
+            try? FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard (try? data.write(to: copy, options: .atomic)) != nil, let etag else { return }
+            UserDefaults.standard.set(etag, forKey: etagKey)
+        }
     }
 
     /// The saves as last seen, so a gym with no signal still has the routine.

@@ -3,6 +3,7 @@
 
     GET  /v1/health                   -> {"ok": true}           (no auth)
     GET  /v1/saves                    -> {"saves": [...]}       real-life saves + clip URLs
+                                         (ETag / 304, gzip when asked)
     GET  /v1/clips/<save>/<file>.mp4  -> the video (Range supported)
     POST /v1/save  {"url", "note"?}   -> 202, queued for the bot
 
@@ -22,6 +23,8 @@ framework would be one more thing to upgrade on the server.
 """
 
 import contextlib
+import gzip
+import hashlib
 import hmac
 import json
 import os
@@ -70,6 +73,31 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _saves(self) -> None:
+        # Dec 2026: the phone polls this every 4 s while a link is sorting and
+        # got the whole library each time (1.7 MB at 1k saves). Now an
+        # unchanged library is a bodyless 304 and a changed one goes gzipped.
+        body = json.dumps({"saves": appdb.all_saves(), "pending": appdb.pending_count(),
+                           "recent": appdb.recent_shares()}, ensure_ascii=False).encode()
+        etag = f'"{hashlib.sha1(body).hexdigest()}"'
+        seen = [t.strip().removeprefix("W/") for t in self.headers.get("If-None-Match", "").split(",")]
+        code = 304 if etag in seen else 200
+        packed = code == 200 and "gzip" in self.headers.get("Accept-Encoding", "")
+        if packed:
+            body = gzip.compress(body, 6)
+        self.send_response(code)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")  # keep it, but always ask first
+        self.send_header("Vary", "Accept-Encoding")
+        if code == 200:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            if packed:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if code == 200:
+            self.wfile.write(body)
+
     def _authed(self) -> bool:
         token = os.environ.get("APP_TOKEN", "")
         got = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
@@ -85,8 +113,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed():
             return
         if path == "/v1/saves":
-            return self._json(200, {"saves": appdb.all_saves(), "pending": appdb.pending_count(),
-                                    "recent": appdb.recent_shares()})
+            return self._saves()
         if path.startswith("/v1/cards"):
             return self._cards_get(path, self._query())
         m = _CLIP.match(path)
