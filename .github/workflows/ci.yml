@@ -48,6 +48,9 @@ jobs:
       - name: Card tests
         run: python tests/test_cards.py
 
+      - name: API tests
+        run: python tests/test_api.py
+
       - name: Complete tests including content stats and watchdog
         run: python -m pytest -q
 

@@ -44,11 +44,14 @@ final class Store: ObservableObject {
                 if let (s, p, r) = try? await client.saves() { saves = s; pending = p; recent = r }
             }
             watching = false
-            await load()   // clips, pins and cache for whatever just arrived
+            // Clips, pins and cache for whatever just arrived. No rewatch (Dec
+            // 2026): a stuck link or a dead server restarted the 60 tries
+            // forever. The next foreground, pull or share watches again.
+            await load(rewatch: false)
         }
     }
 
-    func load() async {
+    func load(rewatch: Bool = true) async {
         loading = true; error = nil
         if saves.isEmpty, let kept = client.lastCopy() { saves = kept }   // instant start
         do {
@@ -60,7 +63,7 @@ final class Store: ObservableObject {
             offline = !saves.isEmpty
             if saves.isEmpty { self.error = error.localizedDescription }
         }
-        if pending > 0 { watch() }
+        if rewatch && pending > 0 { watch() }
         loading = false
         pins = local.pins
         await locatePlaces()
