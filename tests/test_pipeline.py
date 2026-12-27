@@ -760,6 +760,26 @@ def test_x_posts_prefer_the_free_path_and_only_pay_for_threads():
     assert "reply_count" not in media, "internal field leaked into the media contract"
 
 
+def test_thread_lookup_keeps_the_free_video_transcript():
+    """The tweet actor returns no transcript, so expanding a thread must not
+    throw away the one the free path already made."""
+    def fake_fx(url):
+        return {"source_url": url, "platform": "twitter", "kind": "video",
+                "caption": "c", "author": "a", "title": "t",
+                "transcript": "x", "detected_language": None, "video_path": None,
+                "images": [], "frames": [], "warnings": [], "reply_count": 3}
+
+    def fake_apify(url, token):
+        return {"source_url": url, "platform": "twitter", "kind": "video",
+                "caption": "c", "transcript": "", "warnings": []}
+
+    with patched(acquire, "_acquire_fxtwitter", fake_fx), \
+         patched(acquire, "_acquire_apify_twitter", fake_apify), \
+         patched(os, "environ", dict(os.environ, APIFY_TOKEN="t")):
+        media = acquire.acquire("https://x.com/a/status/123")
+    assert media["transcript"] == "x"
+
+
 def test_a_possible_thread_is_never_silently_truncated():
     """Without a token we cannot follow a thread. The note must say so rather
     than quietly keeping only the first post."""
